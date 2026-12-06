@@ -302,14 +302,18 @@ func TestUDPMux_Agent_Restart(t *testing.T) {
 	<-bConnected
 }
 
+func fixedTestBufferPools(capacity int) *udpBufferPools {
+	pools := new(udpBufferPools)
+	for _, pool := range []*sync.Pool{&pools.upTo128, &pools.upTo512, &pools.upTo1536, &pools.upToMTU} {
+		pool.New = func() any { return newBufferHolder(capacity) }
+	}
+	return pools
+}
+
 func secondTestMuxedConn(t *testing.T, capBytes int) *udpMuxedConn {
 	t.Helper()
 
-	pool := &sync.Pool{
-		New: func() any {
-			return &bufferHolder{buf: make([]byte, capBytes)}
-		},
-	}
+	pool := fixedTestBufferPools(capBytes)
 	params := &udpMuxedConnParams{BufferPool: pool, LocalAddr: &net.UDPAddr{IP: net.IPv4zero, Port: 0}}
 
 	return newUDPMuxedConn(params)
@@ -1009,7 +1013,7 @@ func TestUDPMux_connWorker_WritePacketError(t *testing.T) {
 	}()
 
 	// shrink pool to force io.ErrShortBuffer in writePacket
-	mux.bufferPool = &sync.Pool{New: func() any { return newBufferHolder(8) }}
+	mux.bufferPool = fixedTestBufferPools(8)
 
 	// make connWorker route to new conn.
 	c, err := mux.GetConn("ufragX", mux.LocalAddr())

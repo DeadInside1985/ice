@@ -18,7 +18,7 @@ import (
 
 type udpMuxedConnParams struct {
 	Mux        *UDPMuxDefault
-	BufferPool *sync.Pool
+	BufferPool *udpBufferPools
 	Key        string
 	LocalAddr  net.Addr
 	Logger     logging.LeveledLogger
@@ -104,8 +104,7 @@ func (c *udpMuxedConn) readPacket(
 				udpAddr = pkt.sourceAddr
 			}
 
-			pkt.reset()
-			c.params.BufferPool.Put(pkt)
+			c.params.BufferPool.put(pkt)
 
 			return n, addrPort, udpAddr, err
 		}
@@ -217,8 +216,7 @@ func (c *udpMuxedConn) Close() error {
 		for pkt := c.bufTail; pkt != nil; {
 			next := pkt.next
 
-			pkt.reset()
-			c.params.BufferPool.Put(pkt)
+			c.params.BufferPool.put(pkt)
 
 			pkt = next
 		}
@@ -283,9 +281,9 @@ func (c *udpMuxedConn) writePacket(
 	sourceAddrPort netip.AddrPort,
 	sourceAddr *net.UDPAddr,
 ) error {
-	pkt := c.params.BufferPool.Get().(*bufferHolder) //nolint:forcetypeassert
+	pkt := c.params.BufferPool.get(len(data))
 	if cap(pkt.buf) < len(data) {
-		c.params.BufferPool.Put(pkt)
+		c.params.BufferPool.put(pkt)
 
 		return io.ErrShortBuffer
 	}
@@ -298,8 +296,7 @@ func (c *udpMuxedConn) writePacket(
 	if c.closed {
 		c.mu.Unlock()
 
-		pkt.reset()
-		c.params.BufferPool.Put(pkt)
+		c.params.BufferPool.put(pkt)
 
 		return io.ErrClosedPipe
 	}

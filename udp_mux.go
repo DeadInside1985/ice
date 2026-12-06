@@ -44,7 +44,7 @@ type UDPMuxDefault struct {
 	addressMap   map[netip.AddrPort]*udpMuxedConn
 
 	// Pool of buffers used to queue packets for muxed connections.
-	bufferPool *sync.Pool
+	bufferPool *udpBufferPools
 
 	// addrPortConn is non-nil when params.UDPConn supports allocation-free
 	// netip.AddrPort reads and writes.
@@ -132,13 +132,8 @@ func newUDPMuxDefault(params UDPMuxParams) *UDPMuxDefault {
 		closedChan:      make(chan struct{}, 1),
 		writeAbortGrace: 5 * time.Second,
 		writeAborts:     make(map[*atomic.Int32]time.Time),
-		bufferPool: &sync.Pool{
-			New: func() any {
-				// Big enough buffer to fit a maximum-size packet.
-				return newBufferHolder(receiveMTU)
-			},
-		},
-		isUnspecified: isUnspecified,
+		bufferPool:      new(udpBufferPools),
+		isUnspecified:   isUnspecified,
 	}
 	mux.addrPortConn = asAddrPortReaderWriter(params.UDPConn)
 
@@ -684,6 +679,40 @@ type bufferHolder struct {
 	buf            []byte
 	sourceAddrPort netip.AddrPort
 	sourceAddr     *net.UDPAddr
+}
+
+type udpBufferPools struct {
+	upTo128  sync.Pool
+	upTo512  sync.Pool
+	upTo1536 sync.Pool
+	upToMTU  sync.Pool
+}
+
+func (p *udpBufferPools) forSize(n int) (*sync.Pool, int) {
+	switch {
+	case n <= 128:
+		return &p.upTo128, 128
+	case n <= 512:
+		return &p.upTo512, 512
+	case n <= 1536:
+		return &p.upTo1536, 1536
+	default:
+		return &p.upToMTU, receiveMTU
+	}
+}
+
+func (p *udpBufferPools) get(n int) *bufferHolder {
+	pool, size := p.forSize(n)
+	if cached := pool.Get(); cached != nil {
+		return cached.(*bufferHolder) //nolint:forcetypeassert
+	}
+	return newBufferHolder(size)
+}
+
+func (p *udpBufferPools) put(b *bufferHolder) {
+	pool, _ := p.forSize(cap(b.buf))
+	b.reset()
+	pool.Put(b)
 }
 
 func newBufferHolder(size int) *bufferHolder {

@@ -469,8 +469,20 @@ func readStreamingPacket(conn net.Conn, buf []byte) (int, error) {
 	return bytesRead, nil
 }
 
+const streamFrameSize = 1536
+
+var streamFramePool = sync.Pool{New: func() any { return new([streamFrameSize]byte) }}
+
 func writeStreamingPacket(conn net.Conn, buf []byte) (int, error) {
-	bufCopy := make([]byte, streamingPacketHeaderLen+len(buf))
+	size := streamingPacketHeaderLen + len(buf)
+	var bufCopy []byte
+	if size <= streamFrameSize {
+		frame := streamFramePool.Get().(*[streamFrameSize]byte)
+		defer streamFramePool.Put(frame)
+		bufCopy = frame[:size]
+	} else {
+		bufCopy = make([]byte, size)
+	}
 	binary.BigEndian.PutUint16(bufCopy, uint16(len(buf))) //nolint:gosec // G115
 	copy(bufCopy[2:], buf)
 
